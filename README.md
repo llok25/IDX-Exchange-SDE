@@ -90,7 +90,16 @@ a placeholder instead.
 
 Use the filter form to combine city, ZIP code, price, beds, and baths criteria.
 Clear Filters resets the form and reloads all properties. Frontend API and
-component unit tests run with `cd frontend` followed by `npm test`.
+component unit tests run with `cd frontend` followed by `npm test`. Run
+`npm run lint` from `frontend` to check the source for lint errors.
+
+The frontend source is organized by responsibility:
+
+- `frontend/src/api/` contains the HTTP client and its tests.
+- `frontend/src/components/` contains reusable interface components and their tests.
+- `frontend/src/pages/` contains the listings and property-detail route pages.
+- `frontend/src/hooks/` contains reusable React hooks, including listing search state.
+- `frontend/src/utils/` contains shared helpers, such as property photo parsing.
 
 Property cards link to `/property/:id`. The detail page shows the listing photos,
 description, property facts, map, and open houses. Open-house remarks are read
