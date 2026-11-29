@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fetchProperties } from '../api/client.js';
-import PropertyCard from './PropertyCard.jsx';
-import PropertyFilters, { EMPTY_FILTERS } from './PropertyFilters.js';
-import Pagination from './Pagination.js';
+import PropertyCard from '../components/PropertyCard.jsx';
+import PropertyFilters, { EMPTY_FILTERS } from '../components/PropertyFilters.js';
+import Pagination from '../components/Pagination.js';
+import usePropertyListings from '../hooks/usePropertyListings.js';
 
 const DEFAULT_ITEMS_PER_PAGE = 20;
 const DEFAULT_SORT = { sortBy: 'ListingContractDate', sortOrder: 'DESC' };
@@ -17,66 +17,23 @@ function nonEmptyFilters(filters) {
 }
 
 export default function ListingsPage() {
-  const [listings, setListings] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState({});
   const [sort, setSort] = useState(DEFAULT_SORT);
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(DEFAULT_ITEMS_PER_PAGE);
-  const searchController = useRef(null);
-  const searchRequestId = useRef(0);
+  const { listings, total, loading, error } = usePropertyListings(
+    appliedFilters,
+    sort,
+    currentPage,
+    itemsPerPage,
+  );
 
   const refreshListings = useCallback((nextFilters) => {
     setCurrentPage(1);
     setSort(DEFAULT_SORT);
     setAppliedFilters(nonEmptyFilters(nextFilters));
   }, []);
-
-  useEffect(() => {
-    const requestId = searchRequestId.current + 1;
-    searchRequestId.current = requestId;
-    const controller = new AbortController();
-    searchController.current?.abort();
-    searchController.current = controller;
-    setListings([]);
-    setTotal(0);
-    setLoading(true);
-    setError('');
-
-    fetchProperties(
-      {
-        ...appliedFilters,
-        ...sort,
-        limit: itemsPerPage,
-        offset: (currentPage - 1) * itemsPerPage,
-      },
-      { signal: controller.signal },
-    ).then((data) => {
-      if (searchRequestId.current === requestId && !controller.signal.aborted) {
-        setListings(data.results);
-        setTotal(data.total);
-      }
-    }).catch((requestError) => {
-      if (!controller.signal.aborted && searchRequestId.current === requestId) {
-        setError(requestError.message || 'Listings could not be loaded.');
-      }
-    }).finally(() => {
-      if (!controller.signal.aborted && searchRequestId.current === requestId) {
-        setLoading(false);
-        searchController.current = null;
-      }
-    });
-
-    return () => {
-      controller.abort();
-      if (searchController.current === controller) {
-        searchController.current = null;
-      }
-    };
-  }, [appliedFilters, currentPage, itemsPerPage, sort]);
 
   const changePage = useCallback((page) => {
     setCurrentPage(page);

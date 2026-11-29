@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fetchOpenHouses, fetchPropertyDetail } from '../api/client.js';
-import PropertyImageGallery from './PropertyImageGallery.jsx';
-import PropertyMap from './PropertyMap.jsx';
+import PropertyImageGallery from '../components/PropertyImageGallery.jsx';
+import PropertyMap from '../components/PropertyMap.jsx';
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',

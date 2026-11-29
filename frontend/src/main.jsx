@@ -1,8 +1,8 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import ListingsPage from './components/ListingsPage.jsx';
-import PropertyDetailPage from './components/PropertyDetailPage.jsx';
+import ListingsPage from './pages/ListingsPage.jsx';
+import PropertyDetailPage from './pages/PropertyDetailPage.jsx';
 import ErrorBoundary from './components/ErrorBoundary.js';
 import './styles.css';
 
