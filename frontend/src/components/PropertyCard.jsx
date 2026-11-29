@@ -1,5 +1,8 @@
+import PropTypes from 'prop-types';
 import { useNavigate } from 'react-router-dom';
 import PropertyImageCarousel from './PropertyImageCarousel.jsx';
+
+const scalarPropType = PropTypes.oneOfType([PropTypes.string, PropTypes.number]);
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -67,3 +70,21 @@ export default function PropertyCard({ property }) {
     </article>
   );
 }
+
+PropertyCard.propTypes = {
+  property: PropTypes.shape({
+    L_ListingID: scalarPropType,
+    id: scalarPropType,
+    L_Address: PropTypes.string,
+    L_SystemPrice: scalarPropType,
+    L_City: PropTypes.string,
+    L_State: PropTypes.string,
+    L_Keyword2: scalarPropType,
+    LM_Dec_3: scalarPropType,
+    LM_Int2_3: scalarPropType,
+    L_Photos: PropTypes.oneOfType([
+      PropTypes.string,
+      PropTypes.arrayOf(PropTypes.string),
+    ]),
+  }).isRequired,
+};
