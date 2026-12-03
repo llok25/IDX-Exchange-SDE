@@ -1,6 +1,7 @@
 Dockerfile
 node_modules/
 frontend/dist/
+**/coverage/
 california_sold.sql
 rets_openhouse.sql
 rets_property.sql

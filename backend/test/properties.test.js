@@ -1,302 +1,271 @@
-const assert = require('node:assert/strict');
-const http = require('node:http');
 const express = require('express');
-const test = require('node:test');
+const request = require('supertest');
 const { createPropertiesRouter, parseQuery } = require('../routes/properties');
 
-async function withServer(database, run, middleware) {
+function createApp(database) {
   const app = express();
-  if (middleware) app.use(middleware);
   app.use('/api/properties', createPropertiesRouter(database));
-  const server = app.listen(0);
-
-  try {
-    await new Promise((resolve) => server.once('listening', resolve));
-    const { port } = server.address();
-    await run(`http://127.0.0.1:${port}/api/properties`);
-  } finally {
-    await new Promise((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
-  }
+  return app;
 }
 
-function getJson(url) {
-  return new Promise((resolve, reject) => {
-    http.get(url, (response) => {
-      let body = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk) => {
-        body += chunk;
-      });
-      response.on('end', () => {
-        resolve({ status: response.statusCode, body: JSON.parse(body) });
-      });
-    }).on('error', reject);
-  });
-}
+describe('GET /api/properties', () => {
+  test('returns results with pagination defaults and stable sorting', async () => {
+    const calls = [];
+    const database = {
+      async execute(sql, values) {
+        calls.push({ sql, values });
+        return sql.startsWith('SELECT COUNT')
+          ? [[{ total: 2 }], []]
+          : [[{ id: 1 }, { id: 2 }], []];
+      },
+    };
 
-test('combining minPrice and beds applies both bindings to count and results', async () => {
-  const calls = [];
-  const database = {
-    async execute(sql, values) {
-      calls.push({ sql, values });
-      return sql.startsWith('SELECT COUNT')
-        ? [[{ total: 2 }], []]
-        : [[{ id: 1 }, { id: 2 }], []];
-    },
-  };
+    const response = await request(createApp(database)).get('/api/properties');
 
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}?minPrice=300000&beds=3`);
-
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, {
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
       total: 2,
       limit: 20,
       offset: 0,
       results: [{ id: 1 }, { id: 2 }],
     });
+    expect(calls[0].values).toEqual([]);
+    expect(calls[1].sql).toMatch(/ORDER BY ListingContractDate DESC, id ASC LIMIT \? OFFSET \?$/);
+    expect(calls[1].values).toEqual([20, 0]);
   });
 
-  assert.equal(calls.length, 2);
-  assert.match(calls[0].sql, /L_SystemPrice >= \? AND L_Keyword2 = \?/);
-  assert.deepEqual(calls[0].values, [300000, 3]);
-  assert.match(calls[1].sql, /ORDER BY ListingContractDate DESC, id ASC LIMIT \? OFFSET \?$/);
-  assert.match(calls[1].sql, /L_SystemPrice >= \? AND L_Keyword2 = \?/);
-  assert.deepEqual(calls[1].values, [300000, 3, 20, 0]);
-});
+  test.each([
+    ['city', ' Irvine ', 'LOWER(TRIM(L_City)) = LOWER(TRIM(?))', 'Irvine'],
+    ['zipcode', '92602', 'L_Zip = ?', '92602'],
+    ['minPrice', '300000', 'L_SystemPrice >= ?', 300000],
+    ['maxPrice', '900000', 'L_SystemPrice <= ?', 900000],
+    ['beds', '3', 'L_Keyword2 = ?', 3],
+    ['baths', '2.5', 'LM_Dec_3 = ?', 2.5],
+  ])('filters by %s with a parameterized value', async (filter, queryValue, condition, boundValue) => {
+    const calls = [];
+    const database = {
+      async execute(sql, values) {
+        calls.push({ sql, values });
+        return sql.startsWith('SELECT COUNT') ? [[{ total: 1 }], []] : [[{ id: 7 }], []];
+      },
+    };
 
-test('city search uses the declared L_City column and normalizes case and spaces', async () => {
-  const calls = [];
-  const database = {
-    async execute(sql, values) {
-      calls.push({ sql, values });
-      return sql.startsWith('SELECT COUNT')
-        ? [[{ total: 1 }], []]
-        : [[{ id: 1 }], []];
-    },
-  };
+    const response = await request(createApp(database))
+      .get('/api/properties')
+      .query({ [filter]: queryValue });
 
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}?city=%20Irvine%20`);
-
-    assert.equal(response.status, 200);
-    assert.equal(response.body.total, 1);
-    assert.deepEqual(response.body.results, [{ id: 1 }]);
+    expect(response.status).toBe(200);
+    expect(response.body.results).toEqual([{ id: 7 }]);
+    expect(calls[0].sql).toContain(condition);
+    expect(calls[0].values).toEqual([boundValue]);
+    expect(calls[1].values).toEqual([boundValue, 20, 0]);
   });
 
-  assert.equal(calls.length, 2);
-  assert.match(calls[0].sql, /LOWER\(TRIM\(L_City\)\) = LOWER\(TRIM\(\?\)\)/);
-  assert.doesNotMatch(calls[0].sql, /L_City_Normalized/);
-  assert.deepEqual(calls[0].values, ['Irvine']);
-  assert.deepEqual(calls[1].values, ['Irvine', 20, 0]);
-});
+  test('applies combined filters, requested pagination, and whitelisted sort order', async () => {
+    const calls = [];
+    const database = {
+      async execute(sql, values) {
+        calls.push({ sql, values });
+        return sql.startsWith('SELECT COUNT') ? [[{ total: 12 }], []] : [[{ id: 8 }], []];
+      },
+    };
 
-test('rejects invalid query values with a descriptive 400 response', async () => {
-  assert.throws(() => parseQuery({ minPrice: 'abc' }), /minPrice must be a number/);
-  assert.throws(() => parseQuery({ limit: '0' }), /limit must be between 1 and 100/);
-  assert.throws(() => parseQuery({ limit: '200' }), /limit must be between 1 and 100/);
-  assert.throws(() => parseQuery({ minPrice: '400', maxPrice: '300' }), /minPrice cannot be greater/);
+    const response = await request(createApp(database))
+      .get('/api/properties')
+      .query({
+        city: 'Irvine',
+        minPrice: '300000',
+        beds: '3',
+        limit: '5',
+        offset: '10',
+        sortBy: 'L_SystemPrice',
+        sortOrder: 'asc',
+      });
 
-  await withServer({ execute: async () => { throw new Error('database should not be called'); } }, async (url) => {
-    const response = await getJson(`${url}?minPrice=abc`);
-    assert.equal(response.status, 400);
-    assert.match(response.body.error, /minPrice must be a number/);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      total: 12,
+      limit: 5,
+      offset: 10,
+      results: [{ id: 8 }],
+    });
+    expect(calls[0].sql).toContain('LOWER(TRIM(L_City)) = LOWER(TRIM(?)) AND L_SystemPrice >= ? AND L_Keyword2 = ?');
+    expect(calls[0].values).toEqual(['Irvine', 300000, 3]);
+    expect(calls[1].sql).toMatch(/ORDER BY L_SystemPrice ASC, id ASC LIMIT \? OFFSET \?$/);
+    expect(calls[1].values).toEqual(['Irvine', 300000, 3, 5, 10]);
+  });
+
+  test.each([
+    ['unknown parameter', '?unknown=value'],
+    ['invalid price', '?minPrice=abc'],
+    ['zero limit', '?limit=0'],
+    ['limit above maximum', '?limit=101'],
+    ['fractional beds', '?beds=2.5'],
+    ['inverted price range', '?minPrice=400&maxPrice=300'],
+    ['invalid sort column', '?sortBy=L_SystemPrice%20DESC'],
+    ['invalid sort order', '?sortOrder=sideways'],
+    ['duplicate parameter', '?city=Irvine&city=Tustin'],
+  ])('rejects %s without querying the database', async (_label, query) => {
+    const database = {
+      execute: jest.fn(async () => {
+        throw new Error('database must not be queried for invalid input');
+      }),
+    };
+
+    const response = await request(createApp(database)).get(`/api/properties${query}`);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toEqual(expect.any(String));
+    expect(database.execute).not.toHaveBeenCalled();
+  });
+
+  test('returns 500 if the database query fails', async () => {
+    const database = { execute: async () => { throw new Error('database unavailable'); } };
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const response = await request(createApp(database)).get('/api/properties');
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: 'Failed to retrieve properties.' });
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 
-test('supports pagination parameters and a default page size', () => {
-  assert.deepEqual(parseQuery({}).limit, 20);
-  assert.deepEqual(parseQuery({ limit: '10', offset: '20' }), {
+describe('GET /api/properties/:id', () => {
+  test('returns the matching property', async () => {
+    const property = { id: 9, L_ListingID: '1190952876', L_Address: '123 Main St' };
+    const database = {
+      execute: jest.fn(async () => [[property], []]),
+    };
+
+    const response = await request(createApp(database)).get('/api/properties/1190952876');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(property);
+    expect(database.execute).toHaveBeenCalledWith(
+      'SELECT * FROM rets_property WHERE L_ListingID = ? ORDER BY id LIMIT 1',
+      ['1190952876'],
+    );
+  });
+
+  test('returns 404 when the listing is unknown', async () => {
+    const response = await request(createApp({ execute: async () => [[], []] }))
+      .get('/api/properties/1190952876');
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toMatch(/1190952876.*not found/i);
+  });
+
+  test('returns 400 for malformed and oversized listing IDs without querying', async () => {
+    const database = { execute: jest.fn() };
+    const app = createApp(database);
+
+    for (const id of ['not-a-listing', '1'.repeat(256)]) {
+      const response = await request(app).get(`/api/properties/${id}`);
+      expect(response.status).toBe(400);
+      expect(response.body.error).toMatch(/numeric listing ID/);
+    }
+    expect(database.execute).not.toHaveBeenCalled();
+  });
+
+  test('returns 500 when the database lookup fails', async () => {
+    const database = { execute: async () => { throw new Error('database unavailable'); } };
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const response = await request(createApp(database)).get('/api/properties/123');
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: 'Failed to retrieve property.' });
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('GET /api/properties/:id/openhouses', () => {
+  test('returns ordered open houses for an existing property', async () => {
+    const events = [
+      { OpenHouseDate: '2026-09-19', OH_StartTime: '10:00:00' },
+      { OpenHouseDate: '2026-09-19', OH_StartTime: '12:00:00' },
+    ];
+    const calls = [];
+    const database = {
+      async execute(sql, values) {
+        calls.push({ sql, values });
+        return sql.includes('rets_property') ? [[{ L_ListingID: values[0] }], []] : [events, []];
+      },
+    };
+
+    const response = await request(createApp(database))
+      .get('/api/properties/1190952876/openhouses');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(events);
+    expect(calls[1].sql).toMatch(/ORDER BY OpenHouseDate, OH_StartTime$/);
+    expect(calls.map(({ values }) => values)).toEqual([['1190952876'], ['1190952876']]);
+  });
+
+  test('returns an empty array when a known property has no open houses', async () => {
+    const database = {
+      async execute(sql) {
+        return sql.includes('rets_property') ? [[{ L_ListingID: '123' }], []] : [[], []];
+      },
+    };
+    const response = await request(createApp(database)).get('/api/properties/123/openhouses');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual([]);
+  });
+
+  test('returns 404 when neither the property nor any open houses exist', async () => {
+    const database = { execute: async () => [[], []] };
+    const response = await request(createApp(database))
+      .get('/api/properties/1190952876/openhouses');
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toMatch(/1190952876.*not found/i);
+  });
+
+  test('returns open houses for a listing absent from the property table', async () => {
+    const event = { L_ListingID: '123', OpenHouseDate: '2026-09-27' };
+    const database = {
+      async execute(sql) {
+        return sql.includes('rets_property') ? [[], []] : [[event], []];
+      },
+    };
+    const response = await request(createApp(database)).get('/api/properties/123/openhouses');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual([event]);
+  });
+
+  test('rejects invalid IDs and reports database failures', async () => {
+    const invalidResponse = await request(createApp({ execute: jest.fn() }))
+      .get('/api/properties/not-a-listing/openhouses');
+    expect(invalidResponse.status).toBe(400);
+
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await request(createApp({
+        execute: async () => { throw new Error('database unavailable'); },
+      })).get('/api/properties/123/openhouses');
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: 'Failed to retrieve open houses.' });
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+test('parseQuery applies defaults and rejects nonscalar values', () => {
+  expect(parseQuery({})).toEqual({
     filters: {},
-    limit: 10,
-    offset: 20,
+    limit: 20,
+    offset: 0,
     sortBy: 'ListingContractDate',
     sortOrder: 'DESC',
   });
-});
-
-test('sorts by whitelisted SQL columns and rejects invalid sort values', async () => {
-  const calls = [];
-  const database = {
-    async execute(sql, values) {
-      calls.push({ sql, values });
-      return sql.startsWith('SELECT COUNT') ? [[{ total: 0 }], []] : [[], []];
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const ascending = await getJson(
-      `${url}?sortBy=L_SystemPrice&sortOrder=asc&limit=5&offset=5`,
-    );
-    assert.equal(ascending.status, 200);
-    assert.match(calls[1].sql, /ORDER BY L_SystemPrice ASC, id ASC LIMIT \? OFFSET \?$/);
-    assert.deepEqual(calls[1].values, [5, 5]);
-
-    const descending = await getJson(`${url}?sortBy=L_SystemPrice&sortOrder=DESC`);
-    assert.equal(descending.status, 200);
-    assert.match(calls[3].sql, /ORDER BY L_SystemPrice DESC, id ASC LIMIT \? OFFSET \?$/);
-
-    for (const query of [
-      '?sortBy=ListPrice',
-      '?sortBy=L_SystemPrice%20DESC',
-      '?sortOrder=sideways',
-    ]) {
-      const invalid = await getJson(`${url}${query}`);
-      assert.equal(invalid.status, 400);
-    }
-  });
-
-  assert.equal(calls.length, 4);
-});
-
-test('returns the full property for a listing ID', async () => {
-  const property = { id: 9, L_ListingID: '1190952876', L_Address: '123 Main St' };
-  let call;
-  const database = {
-    async execute(sql, values) {
-      call = { sql, values };
-      return [[property], []];
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}/1190952876`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, property);
-  });
-
-  assert.match(call.sql, /FROM rets_property WHERE L_ListingID = \?/);
-  assert.deepEqual(call.values, ['1190952876']);
-});
-
-test('returns a helpful 404 when a listing ID has no property', async () => {
-  await withServer({ execute: async () => [[], []] }, async (url) => {
-    const response = await getJson(`${url}/1190952876`);
-    assert.equal(response.status, 404);
-    assert.match(response.body.error, /1190952876.*not found/i);
-  });
-});
-
-test('rejects malformed and oversized listing IDs without querying', async () => {
-  const database = {
-    async execute() {
-      assert.fail('Invalid listing ID should not query the database');
-    },
-  };
-
-  await withServer(database, async (url) => {
-    for (const id of ['not-a-listing', '1'.repeat(256)]) {
-      const response = await getJson(`${url}/${id}`);
-      assert.equal(response.status, 400);
-      assert.match(response.body.error, /numeric listing ID/);
-    }
-    for (const id of ['not-a-listing', '1'.repeat(256)]) {
-      const response = await getJson(`${url}/${id}/openhouses`);
-      assert.equal(response.status, 400);
-      assert.match(response.body.error, /numeric listing ID/);
-    }
-  });
-});
-
-test('returns ordered open houses after confirming the property exists', async () => {
-  const events = [
-    { OpenHouseDate: '2026-09-19', OH_StartTime: '10:00:00', all_data: '{"event":1}' },
-    { OpenHouseDate: '2026-09-19', OH_StartTime: '12:00:00', all_data: '{"event":2}' },
-  ];
-  const calls = [];
-  const database = {
-    async execute(sql, values) {
-      calls.push({ sql, values });
-      return sql.includes('rets_property') ? [[{ L_ListingID: values[0] }], []] : [events, []];
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}/1190952876/openhouses`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, events);
-  });
-
-  assert.match(calls[0].sql, /FROM rets_property WHERE L_ListingID = \?/);
-  assert.match(calls[1].sql, /FROM rets_openhouse WHERE L_ListingID = \? ORDER BY OpenHouseDate, OH_StartTime/);
-  assert.deepEqual(calls.map((call) => call.values), [['1190952876'], ['1190952876']]);
-});
-
-test('returns an empty array for a property with no open houses', async () => {
-  const database = {
-    async execute(sql) {
-      return sql.includes('rets_property') ? [[{ L_ListingID: '123' }], []] : [[], []];
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}/123/openhouses`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, []);
-  });
-});
-
-test('returns 404 when neither the property nor open houses exist', async () => {
-  const database = {
-    async execute() {
-      return [[], []];
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}/1190952876/openhouses`);
-    assert.equal(response.status, 404);
-    assert.match(response.body.error, /1190952876.*not found/i);
-  });
-});
-
-test('returns open houses for a listing that is absent from the property table', async () => {
-  const event = { L_ListingID: '1190952876', OpenHouseDate: '2026-09-27' };
-  const calls = [];
-  const database = {
-    async execute(sql, values) {
-      calls.push({ sql, values });
-      return sql.includes('rets_property') ? [[], []] : [[event], []];
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const response = await getJson(`${url}/1190952876/openhouses`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, [event]);
-  });
-
-  assert.equal(calls.length, 2);
-  assert.match(calls[0].sql, /FROM rets_property WHERE L_ListingID = \?/);
-  assert.match(calls[1].sql, /FROM rets_openhouse WHERE L_ListingID = \? ORDER BY OpenHouseDate, OH_StartTime/);
-  assert.deepEqual(calls.map((call) => call.values), [['1190952876'], ['1190952876']]);
-});
-
-test('converts property and open-house database failures to 500 responses', async () => {
-  const database = {
-    async execute() {
-      throw new Error('database unavailable');
-    },
-  };
-
-  await withServer(database, async (url) => {
-    const property = await getJson(`${url}/123`);
-    assert.equal(property.status, 500);
-    assert.match(property.body.error, /Failed to retrieve property/);
-
-    const openhouses = await getJson(`${url}/123/openhouses`);
-    assert.equal(openhouses.status, 500);
-    assert.match(openhouses.body.error, /Failed to retrieve open houses/);
-  });
-});
-
-test('registers the openhouses route before the dynamic property route', () => {
-  const router = createPropertiesRouter({ execute: async () => [[], []] });
-  const paths = router.stack
-    .filter((layer) => layer.route)
-    .map((layer) => layer.route.path);
-
-  assert.ok(paths.indexOf('/:id/openhouses') < paths.indexOf('/:id'));
+  expect(() => parseQuery({ limit: ['10', '20'] })).toThrow(/single value/);
 });

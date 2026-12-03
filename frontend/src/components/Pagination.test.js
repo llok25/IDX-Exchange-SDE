@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import Pagination from './Pagination.js';
 
 function findElements(element, predicate, matches = []) {
