@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import ErrorBoundary from './ErrorBoundary.js';
 
 test('renders a recovery UI after a child render error is captured', () => {

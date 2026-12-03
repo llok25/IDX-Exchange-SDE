@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { getFirstPhoto, getPhotos } from './photos.js';
 
 test('returns all valid URLs from the L_Photos JSON array', () => {

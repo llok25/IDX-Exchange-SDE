@@ -7,6 +7,7 @@ function getPageItems(currentPage, totalPages) {
     return Array.from({ length: totalPages }, (_, index) => index + 1);
   }
 
+  // Keep the current page near five visible numbers, collapsing only the distant range.
   if (currentPage <= 4) {
     return [1, 2, 3, 4, 5, 'ellipsis-end', totalPages];
   }

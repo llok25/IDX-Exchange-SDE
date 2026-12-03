@@ -3,6 +3,7 @@ export function getPhotos(value) {
     try {
       value = JSON.parse(value);
     } catch {
+      // Photo feeds sometimes contain malformed serialized data; show the card placeholder.
       return [];
     }
   }

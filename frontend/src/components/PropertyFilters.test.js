@@ -1,73 +1,52 @@
-import assert from 'node:assert/strict';
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { test } from 'node:test';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { expect, test, vi } from 'vitest';
 import PropertyFilters, { EMPTY_FILTERS } from './PropertyFilters.js';
 
-function findElements(element, predicate, matches = []) {
-  if (!React.isValidElement(element)) return matches;
-  if (predicate(element)) matches.push(element);
-  React.Children.forEach(element.props.children, (child) => findElements(child, predicate, matches));
-  return matches;
-}
-
-function renderFilterForm(props = {}) {
-  return PropertyFilters({
-    filters: EMPTY_FILTERS,
-    onChange() {},
-    onSearch() {},
-    onClear() {},
-    ...props,
+function FilterHarness({ onSearch = () => {} }) {
+  const [filters, setFilters] = React.useState(EMPTY_FILTERS);
+  return React.createElement(PropertyFilters, {
+    filters,
+    onChange: setFilters,
+    onSearch,
+    onClear: () => setFilters(EMPTY_FILTERS),
   });
 }
 
-test('renders all six labeled filter inputs', () => {
-  const markup = renderToStaticMarkup(renderFilterForm());
+test('renders all six labeled filter controls', () => {
+  render(React.createElement(FilterHarness));
 
   for (const label of ['City', 'ZIP code', 'Minimum price', 'Maximum price', 'Beds', 'Baths']) {
-    assert.match(markup, new RegExp(`<span>${label}</span>`));
+    expect(screen.getByLabelText(label)).toBeTruthy();
   }
-  assert.equal((markup.match(/<input\b/g) || []).length, 4);
-  assert.equal((markup.match(/<select\b/g) || []).length, 2);
 });
 
-test('keeps form controls controlled and reports changed values', () => {
-  let changedFilters;
-  const currentFilters = { ...EMPTY_FILTERS, city: 'Irvine' };
-  const form = renderFilterForm({
-    filters: currentFilters,
-    onChange: (nextFilters) => { changedFilters = nextFilters; },
+test('submits the selected filter values and clear resets the form', () => {
+  const onSearch = vi.fn();
+  render(React.createElement(FilterHarness, { onSearch }));
+
+  fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Irvine' } });
+  fireEvent.change(screen.getByLabelText('ZIP code'), { target: { value: '92602' } });
+  fireEvent.change(screen.getByLabelText('Minimum price'), { target: { value: '300000' } });
+  fireEvent.change(screen.getByLabelText('Maximum price'), { target: { value: '900000' } });
+  fireEvent.change(screen.getByLabelText('Beds'), { target: { value: '3' } });
+  fireEvent.change(screen.getByLabelText('Baths'), { target: { value: '2.5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+
+  expect(onSearch).toHaveBeenCalledWith({
+    city: 'Irvine',
+    zipcode: '92602',
+    minPrice: '300000',
+    maxPrice: '900000',
+    beds: '3',
+    baths: '2.5',
   });
-  const cityInput = findElements(
-    form,
-    (element) => element.type === 'input' && element.props.name === 'city',
-  )[0];
 
-  assert.equal(cityInput.props.value, 'Irvine');
-  cityInput.props.onChange({ target: { name: 'city', value: 'Tustin' } });
-  assert.deepEqual(changedFilters, { ...currentFilters, city: 'Tustin' });
-});
-
-test('submits the current filters and exposes a clear action', () => {
-  const currentFilters = { ...EMPTY_FILTERS, zipcode: '92602' };
-  let searchedFilters;
-  let clearCount = 0;
-  const form = renderFilterForm({
-    filters: currentFilters,
-    onSearch: (submittedFilters) => { searchedFilters = submittedFilters; },
-    onClear: () => { clearCount += 1; },
-  });
-  const formElement = findElements(form, (element) => element.type === 'form')[0];
-  const clearButton = findElements(
-    form,
-    (element) => element.type === 'button' && element.props.children === 'Clear Filters',
-  )[0];
-  let prevented = false;
-
-  formElement.props.onSubmit({ preventDefault: () => { prevented = true; } });
-  clearButton.props.onClick();
-
-  assert.equal(prevented, true);
-  assert.equal(searchedFilters, currentFilters);
-  assert.equal(clearCount, 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
+  expect(screen.getByLabelText('City').value).toBe('');
+  expect(screen.getByLabelText('ZIP code').value).toBe('');
+  expect(screen.getByLabelText('Minimum price').value).toBe('');
+  expect(screen.getByLabelText('Maximum price').value).toBe('');
+  expect(screen.getByLabelText('Beds').value).toBe('');
+  expect(screen.getByLabelText('Baths').value).toBe('');
 });

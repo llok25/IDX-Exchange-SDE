@@ -47,6 +47,7 @@ export default function ListingsPage() {
   }, []);
 
   const totalPages = Math.ceil(total / itemsPerPage);
+  // Convert the zero-based page offset to the one-based result numbers shown to users.
   const firstResult = total === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
   const lastResult = Math.min(currentPage * itemsPerPage, total);
 

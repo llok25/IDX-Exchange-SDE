@@ -107,6 +107,7 @@ function buildWhere(filters) {
   const conditions = [];
   const values = [];
 
+  // Keep the SQL structure fixed; each user-provided filter is bound as data.
   if (filters.city !== undefined) {
     conditions.push('LOWER(TRIM(L_City)) = LOWER(TRIM(?))');
     values.push(filters.city);
